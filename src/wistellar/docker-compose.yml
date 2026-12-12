@@ -1,0 +1,195 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Wistellar 0.5.0 by elebree is a
+    # self-hosted server for
+    # collecting, storing and mapping
+    # your own wireless network
+    # surveys (WiFi, Bluetooth and
+    # cellular observations), packaged
+    # unmodified from the upstream
+    # author's Docker Hub image
+    # elebree/wistellar:0.5.0,
+    # version-pinned for amd64 and
+    # arm64 (verified from the Docker
+    # Hub API), not latest. Licence:
+    # MIT (upstream LICENSE bundled
+    # verbatim as
+    # upstream-LICENSE.txt);
+    # Wistellar is a project of
+    # elebree and its contributors.
+    # Import survey files you
+    # collected yourself (WiGLE CSV
+    # or SQLite, wifidb KML/KMZ,
+    # OpenCellID or Mylnikov CSV,
+    # Network Survey CSV) and explore
+    # them on the map; only survey
+    # and import data you are
+    # entitled to collect and keep.
+    #
+    # FIRST START / CREDENTIALS:
+    # upstream Wistellar has no
+    # self-registration and normally
+    # creates the first user with a
+    # docker exec command, which TOS
+    # users cannot run. The
+    # entrypoint wrapper below does
+    # that step once, only if the
+    # credentials file is missing: it
+    # creates the admin account with
+    # a random 32-hex-character
+    # password and stores it only in
+    # data/initial-admin.txt inside
+    # this app's data folder (mode
+    # 600). No credential is packaged
+    # and there is no default
+    # password. Read the password
+    # from DockerAppData/wistellar-
+    # fe2131art/data/initial-admin.txt
+    # and log in as admin at
+    # http://<NAS>:18963/. Upstream
+    # has no password-change screen,
+    # so keep that file safe; anyone
+    # who can read the data folder
+    # can read the password. The
+    # wrapper never overwrites an
+    # existing file and never blocks
+    # the server from starting.
+    #
+    # FIRST START NEEDS INTERNET:
+    # on the very first start the
+    # server downloads the IEEE OUI
+    # vendor list from
+    # standards-oui.ieee.org and the
+    # MCC/MNC operator list from
+    # mcc-mnc.net into its database
+    # before it answers requests;
+    # this can take a minute or
+    # more. If the NAS is offline at
+    # that point the container exits
+    # and retries until the lists
+    # are fetched; once they are in
+    # the database, later starts do
+    # not download them again. The
+    # map in your browser loads its
+    # base map tiles, fonts and
+    # sprites from tiles.openfreemap
+    # .org, so the browser needs
+    # internet for the base map; your
+    # survey data itself stays in
+    # this app's data folder on this
+    # NAS and is not sent to those
+    # services. There is no
+    # telemetry or analytics.
+    #
+    # WARNING - PLAIN HTTP: the web
+    # interface and API require the
+    # generated admin password
+    # (verified live: a wrong
+    # password is rejected), but the
+    # connection itself is plain
+    # HTTP, so use it only on a
+    # trusted LAN and never publish
+    # it to the internet: no port
+    # forwarding, no public reverse
+    # proxy, no tunnel. Survey data
+    # shows where networks were
+    # seen, so treat it as location
+    # data.
+    #
+    # Third-party API disclosure:
+    # on first start only, the server
+    # downloads the IEEE OUI list
+    # from standards-oui.ieee.org
+    # and the MCC/MNC list from
+    # mcc-mnc.net (plain list
+    # downloads; no survey data is
+    # sent), and your browser loads
+    # OpenFreeMap base map tiles from
+    # tiles.openfreemap.org when you
+    # view the map. Nothing is sent
+    # to the Wistellar developers
+    # and there is no telemetry,
+    # analytics or update check.
+    image: elebree/wistellar:0.5.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # All persistent state (SQLite
+    # database, generated JWT signing
+    # key and the initial-admin.txt
+    # credentials file) lives in the
+    # data/ subfolder of this app's
+    # single TOS data folder.
+    # Deleting the app data folder
+    # deletes everything.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+    # Web interface and API:
+    # http://<NAS>:18963/ (port 8080
+    # inside the container). Log in
+    # as admin with the generated
+    # password from
+    # data/initial-admin.txt in the
+    # app data folder. Plain HTTP on
+    # your LAN only (see the warning
+    # above). No other port is
+    # published.
+    ports:
+      - "18963:8080"
+    # The upstream image runs as its
+    # own unprivileged app user
+    # (uid/gid 1654) and its
+    # /app/data is owned by that
+    # user; the same uid/gid is set
+    # explicitly here. No root,
+    # privileged mode, host
+    # networking or devices needed.
+    user: "1654:1654"
+    # First-start admin creation
+    # only (see the header): if the
+    # credentials file is missing,
+    # generate a random password,
+    # create the admin account with
+    # upstream's own user command,
+    # and store the password in the
+    # data folder (mode 600). Then
+    # exec the server itself.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ ! -s /app/data/initial-admin.txt ]; then
+          pw=$$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          if dotnet Wistellar.Server.dll --add-user --username admin --password "$$pw" --role admin; then
+            printf '%s\n' 'username: admin' "password: $$pw" > /app/data/initial-admin.txt
+            chmod 600 /app/data/initial-admin.txt
+          fi
+        fi
+        exec dotnet Wistellar.Server.dll
+    # Same probe as the upstream
+    # image's own healthcheck: /health
+    # is an anonymous liveness
+    # endpoint that answers HTTP 200
+    # once the server is up (verified
+    # live). The Alpine image ships
+    # busybox wget at /usr/bin/wget
+    # (verified live). The start
+    # period is generous because the
+    # first boot downloads the OUI
+    # and MCC/MNC lists before
+    # answering, as upstream sets it.
+    # Proxy variables are unset first
+    # so the probe always goes
+    # directly to loopback.
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18963
+    protocol: http
